@@ -124,7 +124,10 @@ class BehindProxyTests(unittest.TestCase):
         self.assertTrue(authorized("127.0.0.1", f"/api/capture/{self.token}"))
         self.assertTrue(authorized("127.0.0.1", "/api/today", {"X-Life-Brain-Token": self.token}))
         self.assertTrue(authorized("127.0.0.1", "/api/today", {"Authorization": f"Bearer {self.token}"}))
-        self.assertTrue(authorized("127.0.0.1", f"/api/today?token={self.token}"))
+
+    def test_query_string_token_is_refused_for_api_calls(self):
+        # URLs end up in browser history, so ?token= no longer authorizes API calls.
+        self.assertFalse(authorized("127.0.0.1", f"/api/today?token={self.token}"))
 
     def test_wrong_or_empty_token_is_refused_behind_a_proxy(self):
         self.assertFalse(authorized("127.0.0.1", "/api/today", {"X-Life-Brain-Token": "wrong"}))

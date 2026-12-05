@@ -10,6 +10,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from time import monotonic, sleep
 import threading
 from contextlib import contextmanager
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gap_engine  # noqa: E402
 import task_rules  # noqa: E402
 import canvas_processing  # noqa: E402
+import demo_data  # noqa: E402
 import pip_intelligence as pip  # noqa: E402
 
 
@@ -222,9 +224,19 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """Commit or roll back on `with` exit, then close. Plain sqlite3 only commits."""
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def connect():
     DATA.mkdir(exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -537,8 +549,8 @@ def supplied_token(handler, parsed):
     header_token = handler.headers.get("X-Life-Brain-Token")
     if header_token:
         return header_token.strip()
-    query_token = parse_qs(parsed.query).get("token", [""])[0]
-    return query_token.strip()
+    # Query-string tokens are not accepted: URLs end up in browser history.
+    return ""
 
 
 def bonjour_name():
@@ -756,6 +768,8 @@ TASK_AREAS = {slug for slug, _, _ in AREAS}
 GEMINI_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"]
 # Tests turn this off so they never write to the real Google Tasks account.
 AUTO_SYNC_GOOGLE_TASKS = True
+# Set by `--demo`: sample data, no outside calls, no reads from .env.
+DEMO_MODE = False
 
 _DECOMPOSITION_LOCK = threading.Lock()
 _CAPTURE_LOCK = threading.RLock()
@@ -1594,6 +1608,9 @@ def connector_status():
 
 
 def json_request(url, method="GET", headers=None, payload=None, form=None, timeout=25):
+    if DEMO_MODE:
+        # Demo mode makes no outside calls. Callers already treat this like any failed service.
+        raise ValueError("Demo mode: outside services are turned off.")
     headers = dict(headers or {})
     data = None
     if payload is not None:
@@ -1854,6 +1871,8 @@ def google_freebusy(days=7):
     subtracting free/busy intervals preserves real commitments overlapping app blocks.
     The return shape stays compatible with the existing gap engine and API consumers.
     """
+    if DEMO_MODE:
+        return demo_freebusy(app_timezone(load_config()))
     config = load_config()
     token = google_access_token()
     tz = app_timezone(config)
@@ -2096,9 +2115,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Life-Brain-Token")
         self.end_headers()
 
     def do_GET(self):
@@ -2248,7 +2264,6 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, payload, status=200):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -3017,13 +3032,60 @@ def find_port(start):
     raise RuntimeError("No free port found.")
 
 
+def demo_freebusy(tz):
+    """Sample busy times for demo mode, in the same shape as the Google free/busy read."""
+    today = datetime.now(tz).date()
+    busy = []
+    for offset, start, end in demo_data.BUSY:
+        day = (today + timedelta(days=offset)).isoformat()
+        busy.append({
+            "start": datetime.fromisoformat(f"{day}T{start}").replace(tzinfo=tz).isoformat(),
+            "end": datetime.fromisoformat(f"{day}T{end}").replace(tzinfo=tz).isoformat(),
+        })
+    return {"calendars": {"demo": {"busy": busy}}}
+
+
+def seed_demo_data():
+    """Insert the invented tasks through the normal capture path, with Gemini never called."""
+    today = datetime.now(app_timezone(load_config())).date()
+    tasks = []
+    for item in demo_data.TASKS:
+        due_date = None
+        if item["due_in_days"] is not None:
+            due_date = (today + timedelta(days=item["due_in_days"])).isoformat()
+        tasks.append({
+            "title": item["title"],
+            "minutes": item["minutes"],
+            "due": due_date or "",
+            "due_date": due_date,
+            "box": item["box"],
+            "area": item["area"],
+        })
+    create_split_capture("Demo sample tasks", "demo", tasks)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the local Between app.")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--demo", action="store_true",
+                        help="Run on invented sample data: no accounts, no keys, no .env, no outside calls.")
     args = parser.parse_args()
 
+    global DEMO_MODE, DATA, DB_PATH, PHONE_TOKEN_PATH, AUTO_SYNC_GOOGLE_TASKS, load_config
+    if args.demo:
+        DEMO_MODE = True
+        AUTO_SYNC_GOOGLE_TASKS = False
+        # A fresh temporary folder, so demo runs never touch data/ or the real database.
+        DATA = Path(tempfile.mkdtemp(prefix="between-demo-"))
+        DB_PATH = DATA / "demo.sqlite"
+        PHONE_TOKEN_PATH = DATA / "phone-token"
+        load_config = lambda: dict(demo_data.DEMO_CONFIG)
+
     init_db()
+    if args.demo:
+        seed_demo_data()
+        print("Demo mode: sample data, no accounts connected.", flush=True)
     port = find_port(args.port) if args.host in {"127.0.0.1", "localhost"} else args.port
     server = LifeBrainServer((args.host, port), Handler)
     print(f"Between running at http://{args.host}:{port}", flush=True)
