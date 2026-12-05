@@ -286,7 +286,7 @@ class LegacySchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "old.sqlite"
             # Relevant pre-Phase-2 tables, including existing IDs and progress data.
-            with sqlite3.connect(db) as conn:
+            with sqlite3.connect(db, factory=server._ClosingConnection) as conn:
                 conn.executescript("""
                     CREATE TABLE tasks (
                         id INTEGER PRIMARY KEY AUTOINCREMENT, inbox_item_id INTEGER,
@@ -309,13 +309,13 @@ class LegacySchemaTests(unittest.TestCase):
                         minutes INTEGER NOT NULL, logged_at TEXT NOT NULL
                     );
                 """)
-            with sqlite3.connect(db) as conn:
+            with sqlite3.connect(db, factory=server._ClosingConnection) as conn:
                 conn.execute("INSERT INTO tasks (title, duration_minutes, status, energy, created_at, updated_at) VALUES ('Legacy task', 117, 'done', 'medium', '2026-11-15', '2026-11-15')")
                 conn.execute("INSERT INTO time_logs (task_id, minutes, logged_at) VALUES (1, 25, '2026-11-15')")
             with patch.object(server, "DATA", Path(folder)), patch.object(server, "DB_PATH", db), patch.object(server, "load_config", lambda: {"TIMEZONE": "America/Phoenix"}):
                 server.init_db()
                 server.init_db()
-            with sqlite3.connect(db) as conn:
+            with sqlite3.connect(db, factory=server._ClosingConnection) as conn:
                 self.assertEqual(conn.execute("SELECT title, duration_minutes, status, assignment_type FROM tasks").fetchone(), ("Legacy task", 117, "done", None))
                 self.assertEqual(conn.execute("SELECT minutes FROM time_logs").fetchone()[0], 25)
                 self.assertIn("processing_json", [r[1] for r in conn.execute("PRAGMA table_info(external_items)")])

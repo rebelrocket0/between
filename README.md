@@ -102,6 +102,14 @@ node tests/frontend_runtime.cjs
 
 Open `http://127.0.0.1:8765`. Leave connector credentials blank for a rules-only preview. Add Gemini and Google credentials to the private `.env` to enable those integrations. Keep `.env`, `data/`, OAuth files, keys, and authenticated links out of Git.
 
+To see the app without any accounts or keys, run demo mode:
+
+```bash
+python3 server.py --demo
+```
+
+Demo mode uses invented tasks and busy times in a temporary database. It reads no `.env`, makes no calls to Gemini or Google, and never touches `data/`.
+
 The hosted application runs on EC2 in Docker Compose. Caddy terminates HTTPS and proxies to the app privately. SQLite and runtime credentials stay in persistent server-side mounts, outside the image. Deployment instructions are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Limitations and next steps
