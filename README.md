@@ -8,6 +8,7 @@
 
 Between turns student brain dumps, school deadlines, and calendar gaps into a practical next step.
 
+[![tests](https://github.com/rebelrocket0/between/actions/workflows/tests.yml/badge.svg)](https://github.com/rebelrocket0/between/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/Python-stdlib-3776AB?logo=python&logoColor=white)](#technology)
 [![Gemini](https://img.shields.io/badge/Google_Gemini-structured_outputs-4285F4)](#how-it-works)
 [![SQLite](https://img.shields.io/badge/SQLite-storage-003B57?logo=sqlite&logoColor=white)](#technology)
